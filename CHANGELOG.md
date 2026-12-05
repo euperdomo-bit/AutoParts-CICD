@@ -2,7 +2,7 @@
 
 Todas las versiones siguen [Semantic Versioning](https://semver.org/lang/es/) (`MAYOR.MENOR.PARCHE`).
 
-## [Sin publicar]
+## [1.1.0] - 2026-12-05
 ### Añadido
 - Endpoint `/api/health/` (health check) usado por el pipeline para verificar los despliegues.
 - Medición de cobertura de pruebas (coverage.py) enviada a SonarCloud.
