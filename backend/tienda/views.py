@@ -18,6 +18,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.http import JsonResponse
+from django.views.decorators.http import require_GET
 from django.conf import settings
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
@@ -40,6 +41,8 @@ logger = logging.getLogger(__name__)
 CommerCode = settings.TRANSBANK_COMMERCE_CODE
 
 
+def health_check(request):
+    @require_GET  # solo acepta GET; otro método (POST, PUT...) responde 405 (regla Sonar S3752)
 def health_check(request):
     """
     Endpoint de salud (health check): GET /api/health/
