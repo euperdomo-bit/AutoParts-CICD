@@ -2,19 +2,31 @@ name: CI-CD AutoParts
 
 # ─────────────────────────────────────────────────────────────
 # CUÁNDO se ejecuta el pipeline
-#   - En cada push a develop
-#   - En cada pull request hacia main
+#   - push a develop        -> CI + publica imagen ":develop" + despliega a STAGING
+#   - pull request a main    -> CI completo (Sonar, Snyk, GHAS) antes de aceptar el merge
+#   - pull request a develop -> CI básico para revisar cada feature antes de integrarla
+#   - push a main            -> CI + publica ":latest" + despliega a STAGING
+#   - tag vX.Y.Z (SemVer)    -> CI + publica ":X.Y.Z" + STAGING + (aprobación) PRODUCCIÓN
+#     => a producción solo llega una VERSIÓN etiquetada, probada y aprobada
+#
+# SEGURIDAD DEL PROPIO PIPELINE (reglas de SonarCloud para GitHub Actions):
+#   - Cada action externa está fijada al HASH de un commit (no a "@v4"), porque una
+#     etiqueta se puede mover y apuntar a código distinto; el hash no. El comentario
+#     al lado indica la versión a la que corresponde.
+#   - Permisos mínimos: a nivel de workflow no se da ninguno, y cada job pide solo
+#     los que necesita (principio de mínimo privilegio).
+#   - Los valores de GitHub (${{ }}) se pasan a los scripts como variables de entorno,
+#     nunca escritos directo dentro de "run", para evitar inyección de comandos.
 # ─────────────────────────────────────────────────────────────
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
+    tags: ['v*.*.*']
   pull_request:
-    branches: [main]
+    branches: [main, develop]
 
-# Permisos mínimos que necesita el token automático de GitHub
-permissions:
-  contents: read
-  security-events: write   # para subir resultados de CodeQL (Advanced Security)
+# Sin permisos por defecto: cada job declara los suyos
+permissions: {}
 
 env:
   IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/autoparts
@@ -34,19 +46,19 @@ jobs:
       pull-requests: write
     steps:
       - name: Descargar el código
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Preparar Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
       - name: Login en Docker Hub (Docker Scout lo necesita)
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Construir imagen (sin publicar todavía)
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           load: true            # deja la imagen en el Docker local del runner
@@ -58,8 +70,26 @@ jobs:
       - name: Ejecutar pruebas unitarias dentro del contenedor
         run: docker run --rm --env-file .env.example autoparts:ci python manage.py test -v 2
 
+      # A veces la descarga de la herramienta Scout desde GitHub responde 403 (límite temporal).
+      # Por eso: 1er intento con continue-on-error; si falla, se espera y se reintenta UNA vez.
+      # Si de verdad hay CVEs críticas, el reintento también falla => el job FALLA igual.
       - name: Docker Scout - buscar CVEs críticas en la imagen
-        uses: docker/scout-action@v1
+        id: scout
+        continue-on-error: true
+        uses: docker/scout-action@4bbf17a9da65a7b5497361bb407e88cc9548f69c # v1
+        with:
+          command: cves
+          image: local://autoparts:ci
+          only-severities: critical
+          exit-code: true       # si encuentra críticas => el paso falla
+
+      - name: Esperar antes de reintentar Docker Scout
+        if: steps.scout.outcome == 'failure'
+        run: sleep 30
+
+      - name: Docker Scout - reintento
+        if: steps.scout.outcome == 'failure'
+        uses: docker/scout-action@4bbf17a9da65a7b5497361bb407e88cc9548f69c # v1
         with:
           command: cves
           image: local://autoparts:ci
@@ -71,15 +101,17 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   sonarcloud:
     name: SonarCloud
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0        # historial completo: Sonar lo usa para saber qué código es nuevo
 
       - name: Análisis SonarCloud
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@2f77a1ec69fb1d595b06f35ab27e97605bdef703 # v5
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
@@ -92,24 +124,30 @@ jobs:
   # ═══════════════════════════════════════════════════════════
   snyk:
     name: Snyk
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     env:
       SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
 
-      - name: Instalar dependencias (Snyk las necesita para armar el árbol)
+      # Snyk necesita las dependencias instaladas para armar el árbol de dependencias.
+      #   --only-binary :all: -> solo paquetes ya compilados (wheels): NO ejecuta scripts
+      #                          de instalación (setup.py) que podrían traer código malicioso.
+      #   --require-hashes    -> cada paquete debe coincidir con la versión exacta y el hash
+      #                          SHA256 de requirements.lock (si alguien altera un paquete, falla).
+      - name: Instalar dependencias verificadas (versiones bloqueadas con hash)
         run: |
-          pip install "setuptools<81"
-          pip install -r requirements.txt
+          pip install --only-binary :all: --require-hashes -r requirements.lock
 
       - name: Instalar Snyk CLI
-        uses: snyk/actions/setup@master
+        uses: snyk/actions/setup@11b673cfb4b0dc0d860a1323caa199d54950dcce # master
 
       - name: Snyk Open Source - vulnerabilidades en dependencias
         run: snyk test --file=requirements.txt --package-manager=pip --command=python --severity-threshold=critical -d
@@ -123,32 +161,35 @@ jobs:
   github-advanced-security:
     name: GitHub Advanced Security
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write   # para subir resultados de CodeQL a la pestaña Security
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0        # trufflehog revisa el historial de commits
 
       - name: Dependency Review - bloquea dependencias vulnerables nuevas
         if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@v4
+        uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4.9.0
         with:
           fail-on-severity: critical
 
       - name: Escaneo de secretos en los commits
-        uses: trufflesecurity/trufflehog@main
+        uses: trufflesecurity/trufflehog@4ef51f69ca6347aaa76a5e64a87eac9c0c909f71 # v3.100.1
         with:
           extra_args: --results=verified,unknown
 
       - name: CodeQL - inicializar
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
         with:
           languages: python
 
       - name: CodeQL - analizar
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@74c1aea9df7c0f02e9b7bfe4a8935abf2e5e3aa6 # v3
 
   # ═══════════════════════════════════════════════════════════
-  # JOB 5: Publicar en Docker Hub
+  # JOB 5: Publicar en Docker Hub (ARTEFACTO versionado)
   #   Solo corre si TODOS los jobs anteriores pasaron (o se saltaron
   #   porque no aplicaban, ej. Sonar/Snyk en un push a develop).
   #   Si cualquiera falla => NO se publica (despliegue interrumpido).
@@ -162,21 +203,155 @@ jobs:
       !contains(needs.*.result, 'failure') &&
       !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # Calcula las etiquetas de la imagen según lo que disparó el pipeline:
+      #   push a develop -> :develop          push a main -> :latest
+      #   pull request   -> :pr-N              tag v1.2.3  -> :1.2.3 y :1.2  (Semantic Versioning)
+      #   siempre        -> :<sha del commit>  (trazabilidad: qué commit exacto se desplegó)
+      - name: Calcular etiquetas (SemVer)
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=pr
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=${{ github.sha }}
+
       - name: Construir y publicar
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           push: true
-          tags: |
-            ${{ env.IMAGE_NAME }}:${{ github.sha }}
-            ${{ env.IMAGE_NAME }}:latest
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  # ═══════════════════════════════════════════════════════════
+  # JOB 6: Despliegue a STAGING + PRUEBAS DE ACEPTACIÓN
+  #   Levanta la imagen recién publicada (la misma que irá a producción)
+  #   y le corre las pruebas de aceptación por HTTP.
+  #   Si una prueba falla => el job falla => PRODUCCIÓN NO se ejecuta.
+  #   No corre en pull requests: solo se despliega código ya integrado.
+  # ═══════════════════════════════════════════════════════════
+  deploy-staging:
+    name: Desplegar a Staging + Pruebas de aceptación
+    needs: publish
+    if: always() && needs.publish.result == 'success' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    environment: staging
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4   # trae .env.example
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # GITHUB_SHA es una variable que GitHub define sola: el commit que se está desplegando
+      - name: Desplegar la imagen publicada en staging (contenedor)
+        run: |
+          docker run -d --name autoparts-staging -p 8000:8000 \
+            --env-file .env.example \
+            "${IMAGE_NAME}:${GITHUB_SHA}"
+
+      - name: Esperar a que la aplicación responda
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8000/ > /dev/null; then
+              echo "La aplicación respondió después de ${i} intento(s)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "La aplicación no levantó a tiempo" >&2
+          docker logs autoparts-staging
+          exit 1
+
+      # Las pruebas de aceptación corren DENTRO de la misma imagen publicada
+      # (ya trae Python, requests y la carpeta pruebas_aceptacion/), así no se
+      # instala nada extra en el runner. --network host: el contenedor de pruebas
+      # ve el puerto 8000 del contenedor de staging como "localhost".
+      - name: Ejecutar pruebas de aceptación contra staging
+        run: |
+          docker run --rm --network host \
+            -e BASE_URL=http://localhost:8000 \
+            -w /app \
+            "${IMAGE_NAME}:${GITHUB_SHA}" \
+            python -m unittest pruebas_aceptacion/test_aceptacion.py -v
+
+      - name: Mostrar logs del contenedor si algo falló
+        if: failure()
+        run: docker logs autoparts-staging
+
+  # ═══════════════════════════════════════════════════════════
+  # JOB 7: Despliegue a PRODUCCIÓN (simulado)
+  #   - Solo desde un tag de versión SemVer (vX.Y.Z), que se crea sobre main
+  #     al publicar un Release en GitHub.
+  #   - Solo si staging + aceptación pasaron (needs).
+  #   - El environment "production" tiene "Required reviewers" en
+  #     Settings > Environments: el job queda en PAUSA hasta que
+  #     una persona autorizada lo APRUEBE en GitHub.
+  # ═══════════════════════════════════════════════════════════
+  deploy-production:
+    name: Desplegar a Producción (requiere aprobación)
+    needs: deploy-staging
+    if: always() && needs.deploy-staging.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    concurrency: production         # nunca dos despliegues a producción al mismo tiempo
+    environment: production
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4   # trae .env.example
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Desplegar en producción simulada
+        run: |
+          docker run -d --name autoparts-prod -p 8080:8000 \
+            --restart unless-stopped \
+            --env-file .env.example \
+            "${IMAGE_NAME}:${GITHUB_SHA}"
+
+      - name: Smoke test (verificación rápida post-despliegue)
+        run: |
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:8080/ > /dev/null; then
+              echo "Producción responde OK (intento ${i})"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Producción no respondió" >&2
+          docker logs autoparts-prod
+          exit 1
+
+      # GITHUB_REF_NAME, GITHUB_SHA y GITHUB_ACTOR los define GitHub automáticamente
+      - name: Resumen del despliegue
+        run: |
+          {
+            echo "## Despliegue a producción completado"
+            echo "- Versión (SemVer): \`${GITHUB_REF_NAME}\`"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Imagen: \`${IMAGE_NAME}:${GITHUB_SHA}\`"
+            echo "- Disparado por: ${GITHUB_ACTOR} (la aprobación queda registrada en la pestaña Deployments)"
+          } >> "$GITHUB_STEP_SUMMARY"
