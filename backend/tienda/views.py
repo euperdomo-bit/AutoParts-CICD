@@ -40,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 CommerCode = settings.TRANSBANK_COMMERCE_CODE
 
+
 @require_GET  # solo acepta GET; otro método (POST, PUT...) responde 405 (regla Sonar S3752)
 def health_check(request):
     """
@@ -99,7 +100,14 @@ class ProductoAPIView(APIView):
         categoria_id = request.GET.get("categoria")
         orden = request.GET.get("orden")
         page = request.GET.get("page", 1)
-        per_page = int(request.GET.get("per_page", 12))  # 12 productos por página por defecto
+        # HOTFIX 1.1.1: antes se hacía int() directo y con ?per_page=abc (o 0 / negativo)
+        # la API respondía error 500. Ahora se valida: si no es número se usa 12,
+        # y se limita entre 1 y 100 (evita además pedir millones de productos de una vez).
+        try:
+            per_page = int(request.GET.get("per_page", 12))  # 12 productos por página por defecto
+        except (TypeError, ValueError):
+            per_page = 12
+        per_page = max(1, min(per_page, 100))
 
         # Filtros
         if categoria_id:
