@@ -7,6 +7,7 @@ from . import external_api
 
 urlpatterns=[
     path('', HomeView.as_view(), name='home'),
+    path('api/health/', views.health_check, name='health-check'),
     path('api/productos/', ProductoAPIView.as_view(), name='lista-productos-api'),
     path('api/login/', LoginView.as_view(), name='api-login' ),
     path('login/', login_page, name='login'),

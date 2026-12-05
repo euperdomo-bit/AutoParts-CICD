@@ -38,6 +38,27 @@ from django.conf import settings
 logger = logging.getLogger(__name__)
 
 CommerCode = settings.TRANSBANK_COMMERCE_CODE
+
+
+def health_check(request):
+    """
+    Endpoint de salud (health check): GET /api/health/
+    Lo usan el pipeline y cualquier monitor para saber si la app está viva
+    y si puede hablar con la base de datos. No requiere login.
+    Responde 200 si todo está bien y 503 si la base de datos no responde.
+    """
+    from django.db import connection
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+        base_datos = "ok"
+    except Exception:
+        base_datos = "error"
+    estado = "ok" if base_datos == "ok" else "degradado"
+    return JsonResponse(
+        {"status": estado, "app": "AutoParts", "base_datos": base_datos},
+        status=200 if estado == "ok" else 503,
+    )
 ApiKeySecret = settings.TRANSBANK_API_KEY
 options = WebpayOptions(CommerCode,ApiKeySecret,IntegrationType.TEST)
 transaction = Transaction(options)

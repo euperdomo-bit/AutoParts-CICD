@@ -50,6 +50,15 @@ class PaginasPublicasAceptacion(unittest.TestCase):
         self.assertEqual(r.status_code, 404)
 
 
+class HealthCheckAceptacion(unittest.TestCase):
+    """Criterio de aceptación 0: el servicio desplegado está vivo y conectado a su base de datos."""
+
+    def test_health_check(self):
+        r = requests.get(url("/api/health/"), timeout=TIMEOUT)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["status"], "ok")
+
+
 class ApiProductosAceptacion(unittest.TestCase):
     """Criterio de aceptación 2: el catálogo puede leer los productos desde la API."""
 

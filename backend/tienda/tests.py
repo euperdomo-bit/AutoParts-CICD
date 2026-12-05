@@ -105,3 +105,22 @@ class PaginasTests(TestCase):
         r = self.client.get(reverse("lista-productos-api"), {"categoria": otra.id})
         self.assertEqual(r.status_code, 200)
         self.assertNotContains(r, "Filtro de aceite")
+
+
+class HealthCheckTests(TestCase):
+    """Prueba el endpoint /api/health/ que usa el pipeline para verificar el despliegue."""
+
+    def test_health_responde_ok(self):
+        r = self.client.get(reverse("health-check"))
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["status"], "ok")
+        self.assertEqual(r.json()["base_datos"], "ok")
+
+    def test_health_responde_503_si_falla_la_bd(self):
+        # Simula que la base de datos no responde: el endpoint debe avisar con 503
+        from unittest.mock import patch
+        with patch("django.db.connection.cursor", side_effect=Exception("BD caída")):
+            r = self.client.get(reverse("health-check"))
+        self.assertEqual(r.status_code, 503)
+        self.assertEqual(r.json()["status"], "degradado")
+        self.assertEqual(r.json()["base_datos"], "error")
