@@ -70,7 +70,25 @@ jobs:
       - name: Ejecutar pruebas unitarias dentro del contenedor
         run: docker run --rm --env-file .env.example autoparts:ci python manage.py test -v 2
 
+      # A veces la descarga de la herramienta Scout desde GitHub responde 403 (límite temporal).
+      # Por eso: 1er intento con continue-on-error; si falla, se espera y se reintenta UNA vez.
+      # Si de verdad hay CVEs críticas, el reintento también falla => el job FALLA igual.
       - name: Docker Scout - buscar CVEs críticas en la imagen
+        id: scout
+        continue-on-error: true
+        uses: docker/scout-action@4bbf17a9da65a7b5497361bb407e88cc9548f69c # v1
+        with:
+          command: cves
+          image: local://autoparts:ci
+          only-severities: critical
+          exit-code: true       # si encuentra críticas => el paso falla
+
+      - name: Esperar antes de reintentar Docker Scout
+        if: steps.scout.outcome == 'failure'
+        run: sleep 30
+
+      - name: Docker Scout - reintento
+        if: steps.scout.outcome == 'failure'
         uses: docker/scout-action@4bbf17a9da65a7b5497361bb407e88cc9548f69c # v1
         with:
           command: cves
