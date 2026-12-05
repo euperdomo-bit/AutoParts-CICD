@@ -100,6 +100,17 @@ class PaginasTests(TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, "Filtro de aceite")
 
+    def test_api_productos_per_page_invalido_no_rompe(self):
+        # Hotfix 1.1.1: un per_page no numérico, cero o negativo ya no provoca error 500
+        for valor in ["abc", "0", "-5"]:
+            r = self.client.get(reverse("lista-productos-api"), {"per_page": valor})
+            self.assertEqual(r.status_code, 200, f"per_page={valor}")
+
+    def test_api_productos_per_page_tiene_maximo(self):
+        r = self.client.get(reverse("lista-productos-api"), {"per_page": "100000"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["pagination"]["per_page"], 100)
+
     def test_api_productos_filtra_por_categoria(self):
         otra = Categoria.objects.create(nombre="Luces")
         r = self.client.get(reverse("lista-productos-api"), {"categoria": otra.id})

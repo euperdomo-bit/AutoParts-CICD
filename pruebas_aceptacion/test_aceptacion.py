@@ -67,6 +67,11 @@ class ApiProductosAceptacion(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         self.assertIn("application/json", r.headers.get("Content-Type", ""))
 
+    def test_api_productos_parametro_invalido_no_rompe(self):
+        # Regresión del hotfix 1.1.1: antes respondía 500
+        r = requests.get(url("/api/productos/"), params={"per_page": "abc"}, timeout=TIMEOUT)
+        self.assertEqual(r.status_code, 200)
+
 
 class RegistroYLoginAceptacion(unittest.TestCase):
     """Criterio de aceptación 3: un cliente nuevo puede registrarse e iniciar sesión,
