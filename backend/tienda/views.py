@@ -40,9 +40,7 @@ logger = logging.getLogger(__name__)
 
 CommerCode = settings.TRANSBANK_COMMERCE_CODE
 
-
-def health_check(request):
-    @require_GET  # solo acepta GET; otro método (POST, PUT...) responde 405 (regla Sonar S3752)
+@require_GET  # solo acepta GET; otro método (POST, PUT...) responde 405 (regla Sonar S3752)
 def health_check(request):
     """
     Endpoint de salud (health check): GET /api/health/

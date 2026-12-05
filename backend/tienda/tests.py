@@ -124,3 +124,8 @@ class HealthCheckTests(TestCase):
         self.assertEqual(r.status_code, 503)
         self.assertEqual(r.json()["status"], "degradado")
         self.assertEqual(r.json()["base_datos"], "error")
+
+    def test_health_solo_acepta_get(self):
+        # Un POST al health check se rechaza con 405 (Method Not Allowed)
+        r = self.client.post(reverse("health-check"))
+        self.assertEqual(r.status_code, 405)
