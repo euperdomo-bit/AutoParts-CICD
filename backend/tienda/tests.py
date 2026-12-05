@@ -20,7 +20,7 @@ class ModelosTests(TestCase):
         self.categoria = Categoria.objects.create(nombre="Frenos")
 
     def test_str_categoria(self):
-        self.assertEqual(str(self.categoria), "Frenos")
+        self.assertEqual(str(self.categoria), "Frenos-ERROR")
 
     def test_crear_producto(self):
         producto = Producto.objects.create(
