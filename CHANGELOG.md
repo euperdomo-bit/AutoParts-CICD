@@ -2,6 +2,10 @@
 
 Todas las versiones siguen [Semantic Versioning](https://semver.org/lang/es/) (`MAYOR.MENOR.PARCHE`).
 
+## [1.1.1] - 2026-12-05
+### Corregido
+- `/api/productos/` respondía error 500 con `per_page` no numérico, cero o negativo. Ahora se valida y se limita entre 1 y 100.
+
 ## [1.1.0] - 2026-12-05
 ### Añadido
 - Endpoint `/api/health/` (health check) usado por el pipeline para verificar los despliegues.
