@@ -1,2 +1,5 @@
+# Entrada para generar requirements.lock (ver comentario en ese archivo)
 -r requirements.txt
 setuptools<81
+# coverage: mide qué líneas del código ejecutan las pruebas (se envía a SonarCloud)
+coverage

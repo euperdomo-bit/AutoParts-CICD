@@ -110,6 +110,26 @@ jobs:
         with:
           fetch-depth: 0        # historial completo: Sonar lo usa para saber qué código es nuevo
 
+      # Cobertura: corre las pruebas unitarias midiendo qué líneas del código ejecutan,
+      # y genera coverage.xml para que SonarCloud verifique que el código NUEVO esté probado
+      # (el Quality Gate exige >= 80% de cobertura en el código nuevo).
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
+
+      - name: Instalar dependencias verificadas (versiones bloqueadas con hash)
+        run: |
+          pip install --only-binary :all: --require-hashes -r requirements.lock
+
+      - name: Pruebas unitarias con medición de cobertura
+        working-directory: backend
+        run: |
+          set -a
+          . ../.env.example
+          set +a
+          python -m coverage run --source=tienda manage.py test
+          python -m coverage xml -o ../coverage.xml
+
       - name: Análisis SonarCloud
         uses: SonarSource/sonarqube-scan-action@2f77a1ec69fb1d595b06f35ab27e97605bdef703 # v5
         env:
@@ -273,7 +293,7 @@ jobs:
       - name: Esperar a que la aplicación responda
         run: |
           for i in $(seq 1 30); do
-            if curl -sf http://localhost:8000/ > /dev/null; then
+            if curl -sf http://localhost:8000/api/health/ > /dev/null; then
               echo "La aplicación respondió después de ${i} intento(s)"
               exit 0
             fi
@@ -335,7 +355,7 @@ jobs:
       - name: Smoke test (verificación rápida post-despliegue)
         run: |
           for i in $(seq 1 30); do
-            if curl -sf http://localhost:8080/ > /dev/null; then
+            if curl -sf http://localhost:8080/api/health/ > /dev/null; then
               echo "Producción responde OK (intento ${i})"
               exit 0
             fi
