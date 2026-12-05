@@ -18,3 +18,5 @@ Todas las versiones siguen [Semantic Versioning](https://semver.org/lang/es/) (`
 
 ### Corregido
 - Los jobs de despliegue usan `always()` para no saltarse cuando Sonar/Snyk quedan *skipped*.
+- Docker Scout se reintenta una vez si la descarga de la herramienta falla (error 403 temporal).
+- SonarCloud ya no mide cobertura sobre los archivos de pruebas.
